@@ -1,0 +1,35 @@
+name: EquilKit simulator build
+
+on:
+  push:
+    branches: [equil-simulator]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-equilkit:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Check out EquilKit
+        uses: actions/checkout@v4
+        with:
+          repository: yahyakaptan0617-bit/EquilKit-For-Trio-Interesting-project-
+          ref: 42efdd6e70fb31188615b9cff753e2679ce3ad0d
+          path: EquilKit
+          persist-credentials: false
+      - name: Build LoopKit and EquilKit for the simulator
+        working-directory: EquilKit
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/LoopKit/LoopKit.git ../LoopKit
+          xcodebuild -project ../LoopKit/LoopKit.xcodeproj -scheme Shared \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug \
+            -derivedDataPath ../LoopKit/build CODE_SIGNING_ALLOWED=NO build
+          products="$PWD/../LoopKit/build/Build/Products/Debug-iphonesimulator"
+          xcodebuild -project EquilKit.xcodeproj -scheme EquilKit \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO FRAMEWORK_SEARCH_PATHS="$products" \
+            SWIFT_INCLUDE_PATHS="$products" build
