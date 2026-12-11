@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Check out EquilKit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: yahyakaptan0617-bit/EquilKit-For-Trio-Interesting-project-
           ref: 42efdd6e70fb31188615b9cff753e2679ce3ad0d
@@ -31,5 +31,5 @@ jobs:
           products="$PWD/../LoopKit/build/Build/Products/Debug-iphonesimulator"
           xcodebuild -project EquilKit.xcodeproj -scheme EquilKit \
             -destination 'generic/platform=iOS Simulator' -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO FRAMEWORK_SEARCH_PATHS="$products" \
+            IPHONEOS_DEPLOYMENT_TARGET=17.6 CODE_SIGNING_ALLOWED=NO FRAMEWORK_SEARCH_PATHS="$products" \
             SWIFT_INCLUDE_PATHS="$products" build
