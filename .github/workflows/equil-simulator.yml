@@ -24,12 +24,14 @@ jobs:
         working-directory: EquilKit
         run: |
           set -euo pipefail
-          git clone --depth 1 https://github.com/LoopKit/LoopKit.git ../LoopKit
+          git init ../LoopKit
+          git -C ../LoopKit fetch --depth 1 https://github.com/loopandlearn/LoopKit.git f974241f5f25053d51da3e80833c85b13c387e6f
+          git -C ../LoopKit checkout --detach FETCH_HEAD
           xcodebuild -project ../LoopKit/LoopKit.xcodeproj -scheme Shared \
             -destination 'generic/platform=iOS Simulator' -configuration Debug \
             -derivedDataPath ../LoopKit/build CODE_SIGNING_ALLOWED=NO build
           products="$PWD/../LoopKit/build/Build/Products/Debug-iphonesimulator"
           xcodebuild -project EquilKit.xcodeproj -scheme EquilKit \
             -destination 'generic/platform=iOS Simulator' -configuration Debug \
-            IPHONEOS_DEPLOYMENT_TARGET=17.6 CODE_SIGNING_ALLOWED=NO FRAMEWORK_SEARCH_PATHS="$products" \
+            CODE_SIGNING_ALLOWED=NO FRAMEWORK_SEARCH_PATHS="$products" \
             SWIFT_INCLUDE_PATHS="$products" build
