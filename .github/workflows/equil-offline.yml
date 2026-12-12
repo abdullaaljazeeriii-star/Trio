@@ -352,3 +352,126 @@ jobs:
           SWIFT
           swift -swift-version 5 Queue.swift
           
+          cat > Lifecycle.swift <<'SWIFT'
+          import Foundation
+          // Accessed only on the main queue. One terminal event may consume a session.
+          final class EquilBackgroundSession {
+              private var current: UUID?
+              func start() -> UUID {
+                  let id = UUID()
+                  current = id
+                  return id
+              }
+              func invalidate() { current = nil }
+              func matches(_ id: UUID) -> Bool { current == id }
+              func consume(_ id: UUID) -> Bool {
+                  guard matches(id) else { return false }
+                  invalidate()
+                  return true
+              }
+          }
+          
+          struct UIBackgroundTaskIdentifier: Equatable {
+           let raw: Int
+           static let invalid = Self(raw: -1)
+          }
+          final class UIApplication {
+           static let shared = UIApplication()
+           var expiration: (() -> Void)?
+           var ends = 0
+           var refuse = false
+           func beginBackgroundTask(withName: String, expirationHandler: @escaping () -> Void) -> UIBackgroundTaskIdentifier {
+            expiration = expirationHandler
+            return refuse ? .invalid : UIBackgroundTaskIdentifier(raw:1)
+           }
+           func endBackgroundTask(_ id: UIBackgroundTaskIdentifier) { ends += 1 }
+          }
+          final class Harness {
+              // Lab instances must never inherit a physical device or uncertain command state.
+              static func permitsLabRestore(_ raw: [String: Any]) -> Bool {
+                  raw.isEmpty
+              }
+          
+           let backgroundSession = EquilBackgroundSession()
+           var lastBackgroundKeepaliveAt = Date.distantPast
+           static let backgroundKeepaliveMinInterval: TimeInterval = 60
+           var appIsInBackground = true, scheduled = 0
+           var callback: ((Bool)->Void)?
+           func performBackgroundKeepalivePing(completion:@escaping (Bool)->Void){callback=completion}
+           func scheduleBackgroundKeepaliveTimer(firstFireDelay: TimeInterval? = nil){ scheduled += 1 }
+           func start() { fireBackgroundKeepalive(backgroundSession.start()) }
+              private func fireBackgroundKeepalive(_ session: UUID) {
+                  guard appIsInBackground else { return }
+          
+                  let sinceLast = Date.now.timeIntervalSince(lastBackgroundKeepaliveAt)
+                  if sinceLast < Self.backgroundKeepaliveMinInterval {
+                      scheduleBackgroundKeepaliveTimer(
+                          firstFireDelay: Self.backgroundKeepaliveMinInterval - sinceLast
+                      )
+                      return
+                  }
+          
+                  var bgTaskID = UIBackgroundTaskIdentifier.invalid
+                  let endOnce = {
+                      guard bgTaskID != .invalid else { return }
+                      let id = bgTaskID
+                      bgTaskID = .invalid
+                      UIApplication.shared.endBackgroundTask(id)
+                  }
+                  bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "Equil BG Keepalive") { [weak self] in
+                      endOnce()
+                      _ = self?.backgroundSession.consume(session)
+                  }
+                  guard bgTaskID != .invalid else {
+                      _ = backgroundSession.consume(session)
+                      return
+                  }
+                  performBackgroundKeepalivePing { [weak self] success in
+                      DispatchQueue.main.async { [weak self] in
+                          endOnce()
+                          guard let self, self.backgroundSession.consume(session), self.appIsInBackground else { return }
+                          if success { self.lastBackgroundKeepaliveAt = Date.now }
+                          self.scheduleBackgroundKeepaliveTimer()
+                      }
+                  }
+              }
+          }
+          
+          
+          let keys = ["bolusDose","basalDose","deviceToken","isOnboarded","runMode","password","unexpected"]
+          for mask in 0..<128 {
+           var raw = [String:Any]()
+           for i in keys.indices where mask & (1 << i) != 0 { raw[keys[i]] = "synthetic" }
+           let data = try JSONSerialization.data(withJSONObject:raw)
+           let restored = try JSONSerialization.jsonObject(with:data) as! [String:Any]
+           precondition(Harness.permitsLabRestore(restored) == (mask == 0))
+          }
+          print("LAB restore filter passed 128 serialized combinations")
+          let app = UIApplication.shared
+          func run(_ i:Int) {
+           if i == 6 { print("LAB mocked background lifecycle passed 6"); exit(0) }
+           app.ends=0;app.refuse = i==5
+           var obj:Harness? = Harness()
+           obj!.start()
+           let cb=obj!.callback
+           let expired=app.expiration!
+           if i==0 {expired();cb!(true)}
+           if i==1 {cb!(true);cb!(false)}
+           if i==2 {obj!.backgroundSession.invalidate();obj!.appIsInBackground=false;cb!(true)}
+           if i==3 {let _=obj!.backgroundSession.start();cb!(true)}
+           if i==4 {obj=nil;cb!(true)}
+           if i==5 {precondition(cb==nil)}
+           let retained = obj
+           DispatchQueue.main.async {
+            expired()
+            precondition(app.ends == (i==5 ? 0 : 1))
+            precondition((retained?.scheduled ?? 0) == (i==1 ? 1 : 0))
+            run(i+1)
+           }
+          }
+          DispatchQueue.main.async {run(0)}
+          dispatchMain()
+          
+          SWIFT
+          swift -swift-version 5 Lifecycle.swift
+          
