@@ -117,3 +117,238 @@ jobs:
           SWIFT
           swift -swift-version 5 Lab.swift
           
+          cat > Queue.swift <<'SWIFT'
+          import Foundation
+          protocol EquilCommandDriving {}
+          struct NoOp: EquilCommandDriving {}
+          enum EquilBaseCmd { static func resetState() {} }
+          enum Profile { case fastReconnect, conservative }
+          final class Radio {
+           var onReady:(()->Void)?, onConnected:(()->Void)?, onDiscoverDiagnostic:(()->Void)?
+           var isConnected=false, diagnosticOnly=false, watchdog=0
+           var currentPeripheral:Int?, nameFilterContains:String?, notifyFlushProfile=Profile.conservative
+           func pauseWatchdog(){watchdog += 1}
+           func disconnect(){}
+           func retrieveAndHold(identifier:UUID){}
+           func connectForCommand(){}
+           func startScan(){}
+          }
+          enum Outcome {case success(Bool),failure(String)}
+          final class Runner {
+           var callbacks:[(Outcome)->Void]=[]
+           func run(command:EquilCommandDriving,timeout:TimeInterval,resetIndices:Bool,completion:@escaping(Outcome)->Void){callbacks.append(completion)}
+          }
+          final class QueueLab {
+              public struct CommandResult {
+                  public let success: Bool
+                  public let enacted: Bool
+                  public let errorMessage: String?
+          
+                  public static func success(enacted: Bool = true) -> CommandResult {
+                      CommandResult(success: true, enacted: enacted, errorMessage: nil)
+                  }
+          
+                  public static func failure(_ message: String) -> CommandResult {
+                      CommandResult(success: false, enacted: false, errorMessage: message)
+                  }
+              }
+          
+              public struct CommandOptions {
+                  public var zeroValueAck: Bool
+                  public var ackWait: TimeInterval
+                  public var allowPreempt: Bool
+                  public var cmdTimeout: TimeInterval
+                  /// If true: connect-per-command notify-flush uses SHORT (fastReconnect) profile,
+                  /// and post-command settle is shorter → ~2s/step reconnect floor. Priming
+                  /// fill-loop sets this (CmdStepSet / CmdResistanceGet). Bolus/temp/model: false (conservative).
+                  public var fastReconnect: Bool
+          
+                  public init(
+                      zeroValueAck: Bool = false,
+                      ackWait: TimeInterval = 3.0,
+                      allowPreempt: Bool = false,
+                      cmdTimeout: TimeInterval = 40,
+                      fastReconnect: Bool = false
+                  ) {
+                      self.zeroValueAck = zeroValueAck
+                      self.ackWait = ackWait
+                      self.allowPreempt = allowPreempt
+                      self.cmdTimeout = cmdTimeout
+                      self.fastReconnect = fastReconnect
+                  }
+          
+                  public static let `default` = CommandOptions()
+          
+                  /// Priming fill-loop command options: per-command timeout (patient enough for retry),
+                  /// fast notify-flush + short settle. connect-per-command stays STABLE, only
+                  /// excess wait removed. 15s cmdTimeout too tight for resistance double-read +
+                  /// session-quiesce → occasional "timeout / BLE connection timeout".
+                  public static let fillFast = CommandOptions(cmdTimeout: 25, fastReconnect: true)
+              }
+          
+          
+           let workQueue=DispatchQueue(label:"test"), ble=Radio(), runner=Runner()
+           let fastReconnectSettle=0.0,bleNextCmdDelay=0.0,serialNumber=""
+           static let primingConnectionTimeout=0.1,defaultConnectionTimeout=0.1
+           var peripheralUUID:String?,activeConnectCancel:(()->Void)?,commandInFlight=false,finished=0
+           func configureScanFilter(){}
+           func finishPipeline(){finished += 1}
+              // Mutated only on workQueue. Each invocation owns a distinct phase.
+              private final class CommandPhase {
+                  var settled = false
+                  var connArmed = true
+              }
+          
+              private func runSingleCommand(
+                  _ command: EquilCommandDriving,
+                  timeout: TimeInterval,
+                  options: CommandOptions,
+                  completion: @escaping (CommandResult) -> Void
+              ) {
+                  let cmdTimeout = max(timeout, options.cmdTimeout)
+                  let hardDeadline = cmdTimeout + 8
+                  let phase = CommandPhase()
+          
+                  let finish: (CommandResult) -> Void = { [weak self] result in
+                      guard let self, !phase.settled else { return }
+                      phase.settled = true
+                      self.activeConnectCancel = nil
+                      self.ble.onReady = nil
+                      self.ble.onConnected = nil
+                      // Priming fill-loop: ALWAYS connect-per-command — disconnect after every command
+                      // (fail-fast disconnect). Held-open session path removed (~10.5s pump-disconnect).
+                      let wasConnected = self.ble.isConnected
+                      if wasConnected { self.ble.disconnect() }
+                      let settleDelay: TimeInterval = wasConnected
+                          ? (options.fastReconnect ? self.fastReconnectSettle : self.bleNextCmdDelay)
+                          : 0
+                      self.workQueue.asyncAfter(deadline: .now() + settleDelay) {
+                          self.commandInFlight = false
+                          completion(result)
+                          self.finishPipeline()
+                      }
+                  }
+          
+                  workQueue.asyncAfter(deadline: .now() + hardDeadline) {
+                      if phase.settled { return }
+                      finish(.failure("timeout (\(Int(hardDeadline))s) — pump not responding"))
+                  }
+          
+                  let runCmd = { [weak self] in
+                      guard let self else { return }
+                      self.runner.run(command: command, timeout: cmdTimeout, resetIndices: true) { [weak self] outcome in
+                          self?.workQueue.async { [weak self] in
+                              guard let self, !phase.settled else { return }
+                              self.ble.pauseWatchdog()
+                              switch outcome {
+                              case let .success(enacted):
+                                  finish(.success(enacted: enacted))
+                              case let .failure(message):
+                                  finish(.failure(message))
+                              }
+                          }
+                      }
+                      // No timer can acknowledge a command. The runner or hard deadline resolves it.
+                  }
+                  // Connect-per-command: every command is a full connect → flush → command → disconnect cycle.
+                  EquilBaseCmd.resetState()
+                  configureScanFilter()
+                  // Diagnostic scan (pairing list) must not block command connect.
+                  ble.diagnosticOnly = false
+                  ble.onDiscoverDiagnostic = nil
+                  commandInFlight = true
+                  // NOTIFY-FLUSH PROFILE: fill-loop (fastReconnect) closes with short drain (~1–2s/step),
+                  // other commands use conservative profile (allows slow pump drain time).
+                  ble.notifyFlushProfile = options.fastReconnect ? .fastReconnect : .conservative
+                  ble.pauseWatchdog()
+          
+          
+                  let connTimeout = DispatchWorkItem {
+                      guard phase.connArmed else { return }
+                      phase.connArmed = false
+                      finish(.failure("BLE connection timeout"))
+                  }
+                  activeConnectCancel = {
+                      guard phase.connArmed else { return }
+                      phase.connArmed = false
+                      connTimeout.cancel()
+                      finish(.failure("cancelled"))
+                  }
+                  let connectTimeout = options.fastReconnect
+                      ? Self.primingConnectionTimeout
+                      : Self.defaultConnectionTimeout
+                  workQueue.asyncAfter(deadline: .now() + connectTimeout, execute: connTimeout)
+          
+                  ble.onReady = { [weak self] in
+                      self?.workQueue.async { [weak self] in
+                          guard let self, phase.connArmed, !phase.settled else { return }
+                          phase.connArmed = false
+                          connTimeout.cancel()
+                          self.ble.onReady = nil
+                          runCmd()
+                      }
+                  }
+                  if let uuid = peripheralUUID, let id = UUID(uuidString: uuid) {
+                      _ = ble.retrieveAndHold(identifier: id)
+                  }
+                  ble.nameFilterContains = serialNumber.isEmpty ? nil : serialNumber
+                  if ble.isConnected {
+                      ble.connectForCommand()
+                  } else if ble.currentPeripheral != nil {
+                      ble.connectForCommand()
+                  } else {
+                      ble.startScan()
+                  }
+              }
+          
+          
+           let signal=DispatchSemaphore(value:0)
+           var results:[CommandResult]=[]
+           func begin(_ short:Bool=true) -> ()->Void {
+            workQueue.sync {
+             runSingleCommand(NoOp(),timeout:0.02,options:CommandOptions(zeroValueAck:short,ackWait:0.01,cmdTimeout:0.02)) { r in self.results.append(r);self.signal.signal() }
+             return ble.onReady!
+            }
+           }
+           func wait(_ ok: Bool) {
+            precondition(signal.wait(timeout:.now()+12) == .success)
+            workQueue.sync { precondition(results.last!.success == ok && results.count == finished) }
+           }
+          }
+          for flag in [true,false] {
+           let q=QueueLab()
+           let ready=q.begin(flag)
+           ready();ready()
+           let cb=q.workQueue.sync { precondition(q.runner.callbacks.count==1);return q.runner.callbacks[0] }
+           precondition(q.signal.wait(timeout:.now()+0.15) == .timedOut)
+           q.wait(false)
+           precondition(q.results.last!.errorMessage?.contains("timeout")==true)
+           let newReady=q.begin(flag)
+           newReady()
+           let second=q.workQueue.sync {q.runner.callbacks[1]}
+           let count=q.workQueue.sync {q.ble.watchdog}
+           cb(.success(true));ready()
+           q.workQueue.sync {precondition(q.ble.watchdog==count && q.results.count==1 && q.runner.callbacks.count==2)}
+           second(.success(true));second(.failure("late"))
+           q.wait(true)
+           precondition(q.results.count==2)
+           print("LAB real deadline and stale replies passed legacyFlag",flag)
+          }
+          for cancel in [false,true] {
+           let q=QueueLab();let ready=q.begin()
+           if cancel {q.workQueue.sync {q.activeConnectCancel?()}}
+           q.wait(false);ready()
+           q.workQueue.sync {precondition(q.runner.callbacks.isEmpty && q.finished==1)}
+           print("LAB late connection ignored cancel",cancel)
+          }
+          let q=QueueLab()
+          q.begin()()
+          let cb=q.workQueue.sync{q.runner.callbacks[0]}
+          cb(.failure("disconnect"));cb(.success(true))
+          q.wait(false)
+          precondition(q.results.count==1)
+          print("LAB disconnect followed by late success passed")
+          
+          SWIFT
+          swift -swift-version 5 Queue.swift
+          
