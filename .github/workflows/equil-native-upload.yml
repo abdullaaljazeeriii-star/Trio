@@ -1,0 +1,123 @@
+name: Trio Equil Native simulated devices TestFlight
+on:
+  push:
+    branches: ["codex/trio-equil-native-ios-20261213"]
+    paths: [".github/workflows/equil-native-upload.yml"]
+
+env:
+  UPSTREAM_REPO: nightscout/Trio
+  UPSTREAM_BRANCH: ${{ github.ref_name }} # branch on upstream repository to sync from (replace with specific branch name if needed)
+  TARGET_BRANCH: ${{ github.ref_name }} # target branch on fork to be kept in sync
+
+jobs:
+  build:
+    runs-on: macos-26
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - name: Select Xcode version
+        run: "sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer"
+      
+      - name: Checkout Repo for building
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          submodules: recursive
+          ref: ${{ github.sha }}
+
+      - name: Verify simulation-only targets
+        run: |
+          git apply EquilNative/trio.patch
+          grep -F 'trioequillab' Config.xcconfig
+          grep -F 'EquilLabDashboard()' Trio/Sources/Application/TrioApp.swift
+          test "$(grep -c 'PumpManager.self' Trio/Sources/APS/Devices/DeviceCatalog.swift)" = 1
+          grep 'MockPumpManager.self' Trio/Sources/APS/Devices/DeviceCatalog.swift
+      - name: Patch Match Tables
+        run: |
+          TABLE_PRINTER_PATH=$(ruby -e 'puts Gem::Specification.find_by_name("fastlane").gem_dir')/match/lib/match/table_printer.rb
+          if [ -f "$TABLE_PRINTER_PATH" ]; then
+            sed -i "" "/puts(Terminal::Table.new(params))/d" "$TABLE_PRINTER_PATH"
+          else
+            echo "table_printer.rb not found"
+            exit 1
+          fi
+
+      # Install project dependencies
+      - name: Install Project Dependencies
+        run: bundle install
+
+      # Sync the GitHub runner clock with the Windows time server (workaround as suggested in https://github.com/actions/runner/issues/2996)
+      - name: Sync clock
+        run: sudo sntp -sS time.windows.com
+
+      # Build signed Trio IPA file
+      - name: Require existing signing assets
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("fastlane/Fastfile")
+          s = p.read_text().replace('git_branch+" "+last_git_commit[:abbreviated_commit_hash]', '"Simulation only. No Equil pump connection or insulin delivery. Do not use for treatment."')
+          start = s.index("    match(")
+          end = s.index("    update_code_signing_settings(", start)
+          replacement = r'''    UI.user_error!("Wrong app") unless BUNDLE_ID == "org.nightscout.653W22T4T9.trioequillab"
+              match(
+                readonly: true,
+                skip_provisioning_profiles: true,
+                type: "appstore",
+                git_basic_authorization: Base64.strict_encode64("#{GITHUB_REPOSITORY_OWNER}:#{GH_PAT}"),
+                app_identifier: [BUNDLE_ID]
+              )
+              require "net/http"
+              require "fileutils"
+              mapping = {}
+              {"MAIN"=>"", "WATCH"=>".watchkitapp", "COMPLICATION"=>".watchkitapp.TrioWatchComplication", "LIVEACTIVITY"=>".LiveActivity"}.each do |suffix, extension|
+                name = "TRIO_EQUIL_LAB_" + suffix
+                uri = URI("https://api.appstoreconnect.apple.com/v1/profiles")
+                uri.query = URI.encode_www_form("filter[name]"=>name, "include"=>"bundleId,certificates")
+                req = Net::HTTP::Get.new(uri)
+                req["Authorization"] = "Bearer " + Spaceship::ConnectAPI.token.text
+                res = Net::HTTP.start(uri.host, uri.port, use_ssl: true) { |http| http.request(req) }
+                UI.user_error!("Profile lookup failed #{res.code}") unless res.code == "200"
+                data = JSON.parse(res.body)
+                a = data.fetch("data").fetch(0).fetch("attributes")
+                id = BUNDLE_ID + extension
+                UI.user_error!("Profile mismatch") unless a["name"] == name && a["profileState"] == "ACTIVE" && data["included"].any? { |x| x["type"] == "bundleIds" && x["attributes"]["identifier"] == id }
+                cert = data["included"].find { |x| x["type"] == "certificates" }
+                UI.user_error!("Wrong certificate") unless cert["attributes"]["serialNumber"] == "47F225305344C45FC615A21F0095A0E9"
+                dir = File.expand_path("~/Library/Developer/Xcode/UserData/Provisioning Profiles")
+                FileUtils.mkdir_p(dir)
+                File.binwrite(File.join(dir, a.fetch("uuid") + ".mobileprovision"), Base64.decode64(a.fetch("profileContent")))
+                mapping[id] = name
+              end
+              Actions.lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING] = mapping
+          '''
+          p.write_text(s[:start] + replacement + s[end:])
+          PY
+          ruby -c fastlane/Fastfile
+      - name: Fastlane Build & Archive
+        run: MATCH_READONLY=true bundle exec fastlane build_trio
+        env:
+          TEAMID: ${{ secrets.TEAMID }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+
+      - name: Validate standalone IPA
+        run: |
+          unzip -p Trio.ipa 'Payload/Trio.app/Info.plist' > "$RUNNER_TEMP/info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$RUNNER_TEMP/info.plist")" = "org.nightscout.653W22T4T9.trioequillab"
+      # Upload to TestFlight
+      - name: Fastlane upload to TestFlight
+        run: bundle exec fastlane release
+        env:
+          TEAMID: ${{ secrets.TEAMID }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+
+      # Upload Build artifacts
