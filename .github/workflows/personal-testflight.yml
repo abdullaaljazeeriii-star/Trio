@@ -17,13 +17,26 @@ jobs:
       contents: read
     timeout-minutes: 60
     steps:
+      - name: Verify required inputs without printing their values
+        env:
+          TEAMID: ${{ secrets.TEAMID }}
+          FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+          FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+          FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+        run: |
+          missing=0
+          for key in GH_PAT TEAMID FASTLANE_KEY_ID FASTLANE_ISSUER_ID FASTLANE_KEY MATCH_PASSWORD; do
+            if [ -z "${!key}" ]; then echo "::error::Missing required input $key"; missing=1; fi
+          done
+          exit "$missing"
       - name: Select Xcode version
         run: "sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer"
       
       - name: Checkout Repo for building
         uses: actions/checkout@v5
         with:
-          token: ${{ secrets.GH_PAT }}
+          persist-credentials: false
           submodules: recursive
           ref: ${{ github.sha }}
 
