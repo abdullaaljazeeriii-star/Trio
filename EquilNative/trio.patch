@@ -1,0 +1,312 @@
+diff --git a/Config.xcconfig b/Config.xcconfig
+index a1ceba9..687d61c 100644
+--- a/Config.xcconfig
++++ b/Config.xcconfig
+@@ -1,21 +1,21 @@
+ // Some of the items can be modified to match the user's preference
+-APP_DISPLAY_NAME = Trio
++APP_DISPLAY_NAME = Trio Equil
+ APP_ICON = trioBlack
+-APP_URL_SCHEME = Trio
++APP_URL_SCHEME = TrioEquilLab
+ 
+ // DEVELOPER_TEAM will be set to your Apple Developer ID - typically using ConfigOverride.xcconfig
+ DEVELOPER_TEAM = ##TEAM_ID##
+ 
+ // Typically this is not modified unless you want to create a separate (unique) app using your ID
+ // It must include $(DEVELOPMENT_TEAM)
+-// For example: myOwnApp.$(DEVELOPMENT_TEAM).trio
+-BUNDLE_IDENTIFIER = org.nightscout.$(DEVELOPMENT_TEAM).trio
++// For example: myOwnApp.$(DEVELOPMENT_TEAM).trioequillab
++BUNDLE_IDENTIFIER = org.nightscout.$(DEVELOPMENT_TEAM).trioequillab
+ 
+ // Danger zone - do not modify these unless you know what you are doing
+ 
+ // The TRIO_APP_GROUP_ID should not be modified - it is required to have this exact format
+ // to build with GitHub actions and to work with xDrip4iOS
+-TRIO_APP_GROUP_ID = group.org.nightscout.$(DEVELOPMENT_TEAM).trio.trio-app-group
++TRIO_APP_GROUP_ID = group.org.nightscout.$(DEVELOPMENT_TEAM).trioequillab.trio-app-group
+ 
+ // The developers set the version numbers, please leave them alone
+ APP_VERSION = 1.0.2
+diff --git a/Trio/Sources/APS/Devices/DeviceCatalog.swift b/Trio/Sources/APS/Devices/DeviceCatalog.swift
+index 195eb8f..373ac69 100644
+--- a/Trio/Sources/APS/Devices/DeviceCatalog.swift
++++ b/Trio/Sources/APS/Devices/DeviceCatalog.swift
+@@ -342,56 +342,6 @@ extension DeviceCatalog {
+     static let cgms: [CGMCatalogEntry] = [
+         CGMCatalogEntry(.native(.none), manufacturer: .otherSources),
+ 
+-        // Both Libre names carry their variants inline, matching the titles the driver authors chose upstream.
+-        // No icons: LibreTransmitterUI ships no asset catalog, and LibreLoopUI ships only onboarding steps.
+-        CGMCatalogEntry(
+-            .managed(LibreTransmitterManagerV3.self),
+-            manufacturer: .abbott,
+-            name: "FreeStyle Libre 1 / 2 / 2+"
+-        ),
+-        // "(Beta)" stays in the bold first line: it is a maturity warning about a driver feeding dosing
+-        // decisions, so it must not be demoted to the secondary line.
+-        CGMCatalogEntry(
+-            .managed(LibreLoopCGMManager.self),
+-            manufacturer: .abbott,
+-            name: "FreeStyle Libre 3 / 3+ (Beta)"
+-        ),
+-
+-        // Dexcom rebrands rather than versioning, so the "/" names carry the variants and a sub-line would
+-        // just repeat them.
+-        // No G5 icon: CGMBLEKitUI ships only "g6", and reusing it would picture the wrong hardware.
+-        CGMCatalogEntry(.managed(G5CGMManager.self), manufacturer: .dexcom, name: "Dexcom G5"),
+-        CGMCatalogEntry(
+-            .managed(G6CGMManager.self),
+-            manufacturer: .dexcom,
+-            name: "Dexcom G6 / ONE",
+-            icon: .uiBundle(identifier: "com.loopkit.CGMBLEKitUI", asset: "g6")
+-        ),
+-        CGMCatalogEntry(
+-            .managed(G7CGMManager.self),
+-            manufacturer: .dexcom,
+-            name: "Dexcom G7 / ONE+",
+-            icon: .uiBundle(identifier: "org.loopkit.G7SensorKitUI", asset: "g7")
+-        ),
+-
+-        CGMCatalogEntry(
+-            .managed(AccuChekCgmManager.self),
+-            manufacturer: .roche,
+-            name: "Accu-Chek SmartGuide",
+-            icon: .managerBundle(asset: "sensor")
+-        ),
+-
+-        CGMCatalogEntry(
+-            .managed(EversenseCGMManager.self),
+-            manufacturer: .senseonics,
+-            name: "Eversense",
+-            supportedModels: ["E3", "E365"],
+-            icon: .managerBundle(asset: "transmitter")
+-        ),
+-
+-        CGMCatalogEntry(.native(.nightscout), manufacturer: .otherSources, icon: .trio(asset: "owl")),
+-        CGMCatalogEntry(.native(.xdrip), manufacturer: .otherSources),
+-
+         CGMCatalogEntry(
+             .native(.simulator),
+             manufacturer: .simulator,
+@@ -400,47 +350,10 @@ extension DeviceCatalog {
+     ]
+ 
+     static let pumps: [PumpCatalogEntry] = [
+-        PumpCatalogEntry(
+-            OmniPumpManager.self,
+-            manufacturer: .insulet,
+-            name: "Omnipod",
+-            supportedModels: ["Classic", "DASH", "5"],
+-            icon: .managerBundle(asset: "Pod"),
+-            legacyIdentifierPrefixes: ["Omni"],
+-            basalCapability: BasalRateCapability(supportedRates: OmniPumpManager.onboardingSupportedBasalRates),
+-            reportsRewindEvents: false
+-        ),
+-        PumpCatalogEntry(
+-            MinimedPumpManager.self,
+-            manufacturer: .medtronic,
+-            name: "MiniMed",
+-            supportedModels: ["x15", "x22", "x23", "x54"],
+-            icon: .uiBundle(identifier: "org.loopkit.MinimedKitUI", asset: "5xx Small Outline"),
+-            basalCapability: BasalRateCapability(supportedRates: MinimedPumpManager.onboardingSupportedBasalRates),
+-            reportsRewindEvents: true
+-        ),
+-        PumpCatalogEntry(
+-            MedtrumPumpManager.self,
+-            manufacturer: .medtrum,
+-            name: "Medtrum Nano",
+-            supportedModels: ["200U", "300U"],
+-            icon: .managerBundle(asset: "nano200"),
+-            basalCapability: BasalRateCapability(supportedRates: MedtrumPumpManager.onboardingSupportedBasalRates),
+-            reportsRewindEvents: false
+-        ),
+-        PumpCatalogEntry(
+-            DanaKitPumpManager.self,
+-            manufacturer: .sooil,
+-            name: "Dana",
+-            supportedModels: ["DanaRS", "Dana-i"],
+-            icon: .managerBundle(asset: "danars"),
+-            basalCapability: BasalRateCapability(supportedRates: DanaKitPumpManager.onboardingSupportedBasalRates),
+-            reportsRewindEvents: true
+-        ),
+         PumpCatalogEntry(
+             MockPumpManager.self,
+             manufacturer: .simulator,
+-            name: String(localized: "Pump Simulator", comment: "Simulated pump in the device picker"),
++            name: "Trio Lab • Simulator only",
+             icon: .uiBundle(identifier: "com.loopkit.MockKitUI", asset: "Pump Simulator"),
+             basalCapability: BasalRateCapability(supportedRates: MockPumpManager.onboardingSupportedBasalRates),
+             reportsRewindEvents: false
+@@ -462,9 +375,9 @@ extension DeviceCatalog {
+         cgms.map(CGMModel.init)
+     }
+ 
+-    /// Pumps offered during onboarding: real hardware only, since onboarding is configuring actual therapy.
++    /// Lab builds only allow simulated devices.
+     static var onboardingPumps: [PumpCatalogEntry] {
+-        pumps.filter { $0.manufacturer != .simulator }
++        pumps.filter { $0.manufacturer == .simulator }
+     }
+ 
+     /// Resolves an already-paired pump to an onboarding-eligible entry.
+diff --git a/Trio/Sources/Application/TrioApp.swift b/Trio/Sources/Application/TrioApp.swift
+index 7b22422..4860b5a 100644
+--- a/Trio/Sources/Application/TrioApp.swift
++++ b/Trio/Sources/Application/TrioApp.swift
+@@ -11,6 +11,7 @@ extension Notification.Name {
+ }
+ 
+ @main struct TrioApp: App {
++    @State private var showEquilLab = true
+     @Environment(\.scenePhase) var scenePhase
+ 
+     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+@@ -355,7 +356,7 @@ extension Notification.Name {
+                             )
+                             .environment(appState)
+                             .environmentObject(Icons())
+-                            .onOpenURL(perform: handleURL)
++                            .onOpenURL { _ in }
+                     }
+                 } else if onboardingManager.shouldShowOnboarding {
+                     // Show onboarding if needed
+@@ -372,9 +373,22 @@ extension Notification.Name {
+                         .environment(\.managedObjectContext, coreDataStack.persistentContainer.viewContext)
+                         .environment(appState)
+                         .environmentObject(Icons())
+-                        .onOpenURL(perform: handleURL)
++                        .onOpenURL { _ in }
+                 }
+             }
++            .safeAreaInset(edge: .top, spacing: 0) {
++                Button { showEquilLab = true } label: {
++                    Label("Equil Native • محاكاة فقط", systemImage: "waveform.path.ecg")
++                        .font(.footnote.bold()).frame(maxWidth: .infinity).padding(8)
++                }.background(.thinMaterial)
++            }
++            .sheet(isPresented: $showEquilLab) {
++                VStack(spacing: 0) {
++                    Button("فتح Trio • المحاكي فقط") { showEquilLab = false }
++                        .font(.headline).padding(12)
++                    EquilLabDashboard()
++                }.presentationDragIndicator(.visible)
++            }
+             // Global upper bound on Dynamic Type: keep accessibility scaling but stop before the
+             // extreme sizes that shatter dense layouts. Fragile screens cap tighter (see Home, Statistics).
+             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+@@ -545,3 +559,113 @@ public extension Bundle {
+         object(forInfoDictionaryKey: "AppDevVersion") as? String
+     }
+ }
++
++
++// Independent offline reader for synthetic AndroidAPS 4.0.1 emulator records.
++// This is not a CoreBluetooth advertisement decoder.
++struct EquilLabFrame {
++    let battery: Int
++    let reservoir: Int
++    let logIndex: Int?
++    init?(_ bytes: [UInt8]) {
++        guard bytes.count == 62, bytes[17] <= 100, bytes[18] != 255 else { return nil }
++        battery = Int(bytes[17])
++        reservoir = Int(bytes[18])
++        let index = Int(bytes[23]) | Int(bytes[24]) << 8
++        logIndex = index == 0 ? nil : index
++    }
++
++    static func sample(_ b: UInt8 = 80, _ r: UInt8 = 150, _ i: UInt16 = 513) -> [UInt8] {
++        var bytes = [UInt8](repeating: 0, count: 62)
++        bytes[17] = b
++        bytes[18] = r
++        bytes[23] = UInt8(truncatingIfNeeded: i)
++        bytes[24] = UInt8(i >> 8)
++        return bytes
++    }
++}
++
++struct EquilLabSession {
++    enum Status { case disconnected, waiting, invalid, stale, current }
++    private var session: UUID?
++    private var timestamp: UInt64?
++    private var sample: EquilLabFrame?
++    mutating func start() -> UUID {
++        self = Self()
++        let id = UUID()
++        session = id
++        return id
++    }
++    mutating func stop() { self = Self() }
++    mutating func receive(_ bytes: [UInt8], session id: UUID, at tick: UInt64) {
++        guard id == session else { return }
++        if let previous = timestamp, tick <= previous { return }
++        timestamp = tick
++        sample = EquilLabFrame(bytes)
++    }
++    func display(at now: UInt64) -> (Status, EquilLabFrame?) {
++        guard session != nil else { return (.disconnected, nil) }
++        guard let tick = timestamp else { return (.waiting, nil) }
++        guard let frame = sample else { return (.invalid, nil) }
++        // 30 seconds is a display timeout for the demo, not a pump specification.
++        guard now >= tick, now - tick < 30 else { return (.stale, nil) }
++        return (.current, frame)
++    }
++}
++struct EquilLabDashboard: View {
++    @Environment(\.scenePhase) private var phase
++    @State private var model = EquilLabSession()
++    @State private var tick: UInt64 = 0
++    private var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime) }
++    private func load(_ bytes: [UInt8], age: UInt64 = 0) {
++        tick = now
++        let id = model.start()
++        model.receive(bytes, session: id, at: tick > age ? tick - age : 0)
++    }
++    private func title(_ status: EquilLabSession.Status) -> String {
++        switch status {
++        case .current: return "قراءة محاكاة حديثة"
++        case .disconnected: return "المحاكاة متوقفة"
++        case .waiting: return "بانتظار عينة"
++        case .stale: return "انتهت صلاحية العينة"
++        case .invalid: return "بيانات غير صالحة"
++        }
++    }
++    var body: some View {
++        let (status, frame) = model.display(at: tick)
++        NavigationStack {
++            List {
++                Section {
++                    Label("محاكاة فقط • لا اتصال بمضخة", systemImage: "shield.fill").foregroundStyle(.orange)
++                    Text(title(status)).font(.headline)
++                    if let frame = frame {
++                        HStack {
++                            Text("Trio • محاكاة")
++                            Spacer()
++                            PumpView(reservoir: Decimal(frame.reservoir), name: "Equil Lab",
++                                     expiresAtDate: nil, activatedAtDate: nil, timerDate: Date(),
++                                     pumpStatusHighlightMessage: nil, battery: [])
++                        }
++                    }
++                    LabeledContent("البطارية", value: frame.map { "\($0.battery)%" } ?? "—")
++                    LabeledContent("الخزان الافتراضي", value: frame.map { "\($0.reservoir) U" } ?? "—")
++                    LabeledContent("آخر رقم سجل", value: frame?.logIndex.map { String($0) } ?? "—")
++                } footer: { Text("الأرقام مصطنعة. لا تستخدمها لاتخاذ قرار علاجي. تُخفى بعد ٣٠ ثانية أو عند مغادرة التطبيق.") }
++                Section("جرّب حالات القراءة") {
++                    Button("عينة جديدة") { load(EquilLabFrame.sample()) }
++                    Button("بطارية وخزان فارغان") { load(EquilLabFrame.sample(0,0,0)) }
++                    Button("عينة منتهية الصلاحية") { load(EquilLabFrame.sample(), age: 31) }
++                    Button("بيانات مقطوعة") { load([0,1]) }
++                    Button("قطع الاتصال الوهمي", role: .destructive) { model.stop() }
++                }
++            }.navigationTitle("Trio Equil Native")
++        }.environment(\.layoutDirection, .rightToLeft)
++        .onChange(of: phase) { _, newPhase in if newPhase != .active { model.stop() } }
++        .task {
++            while !Task.isCancelled {
++                tick = now
++                do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
++            }
++        }
++    }
++}
