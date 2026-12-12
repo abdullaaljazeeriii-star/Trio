@@ -57,7 +57,7 @@ jobs:
            }
           SWIFT
           extract EquilCommandQueue '207,241p'
-          extract EquilPumpManager '955,993p'
+          extract EquilPumpManager '955,994p'
           extract EquilPumpManager+BackgroundKeepalive '/var backgroundKeepaliveShouldRun: Bool {/,/^    }/p'
           cat <<'SWIFT'
           }
