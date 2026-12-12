@@ -98,7 +98,7 @@ jobs:
               require "net/http"
               require "fileutils"
               mapping = {}
-              {"MAIN"=>"", "WATCH"=>".watchkitapp", "COMPLICATION"=>".watchkitapp.TrioWatchComplication", "LIVEACTIVITY"=>".LiveActivity"}.each do |suffix, extension|
+              {"MAIN_V2"=>"", "WATCH"=>".watchkitapp", "COMPLICATION"=>".watchkitapp.TrioWatchComplication", "LIVEACTIVITY"=>".LiveActivity"}.each do |suffix, extension|
                 name = "TRIO_APPSTORE_" + suffix
                 uri = URI("https://api.appstoreconnect.apple.com/v1/profiles")
                 uri.query = URI.encode_www_form("filter[name]"=>name, "include"=>"bundleId,certificates")
