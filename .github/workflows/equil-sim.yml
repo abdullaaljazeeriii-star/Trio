@@ -25,7 +25,7 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
           set -o pipefail
-          xcodebuild -workspace Trio.xcworkspace -scheme Trio -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/Derived" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=653W22T4T9 build > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E 'error:|failed|Error:' "$RUNNER_TEMP/build.log" | tail -25; tail -12 "$RUNNER_TEMP/build.log"; exit 1; }
+          xcodebuild -workspace Trio.xcworkspace -scheme Trio -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/Derived" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=653W22T4T9 build > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E 'error:|failed|Error:' "$RUNNER_TEMP/build.log" | tail -25; tail -12 "$RUNNER_TEMP/build.log"; exit 1; }
       - name: Launch on a clean simulator
         run: |
           app="$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator/Trio.app"
