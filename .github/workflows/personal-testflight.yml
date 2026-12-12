@@ -1,4 +1,5 @@
 name: TestFlight existing signing only
+run-name: Trio 1.0.2 with verified V2 profile
 on:
   push:
     branches: ["codex/testflight-20261212"]
