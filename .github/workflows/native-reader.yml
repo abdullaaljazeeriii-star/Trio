@@ -1,0 +1,204 @@
+name: Native offline reader
+on:
+  push:
+    branches: ["codex/equil-native-offline-v1"]
+    paths: [".github/workflows/native-reader.yml"]
+permissions: {}
+jobs:
+  offline:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Offline Swift tests and simulator launch
+        run: |
+          cat > Reader.swift <<'SWIFT'
+          import Foundation
+          
+          // Independent offline reader for synthetic AndroidAPS 4.0.1 emulator records.
+          // This is not a CoreBluetooth advertisement decoder.
+          struct EquilLabFrame {
+              let battery: Int
+              let reservoir: Int
+              let logIndex: Int?
+              init?(_ bytes: [UInt8]) {
+                  guard bytes.count == 62, bytes[17] <= 100, bytes[18] != 255 else { return nil }
+                  battery = Int(bytes[17])
+                  reservoir = Int(bytes[18])
+                  let index = Int(bytes[23]) | Int(bytes[24]) << 8
+                  logIndex = index == 0 ? nil : index
+              }
+          
+              static func sample(_ b: UInt8 = 80, _ r: UInt8 = 150, _ i: UInt16 = 513) -> [UInt8] {
+                  var bytes = [UInt8](repeating: 0, count: 62)
+                  bytes[17] = b
+                  bytes[18] = r
+                  bytes[23] = UInt8(truncatingIfNeeded: i)
+                  bytes[24] = UInt8(i >> 8)
+                  return bytes
+              }
+          }
+          
+          struct EquilLabSession {
+              enum Status { case disconnected, waiting, invalid, stale, current }
+              private var session: UUID?
+              private var timestamp: UInt64?
+              private var sample: EquilLabFrame?
+              mutating func start() -> UUID {
+                  self = Self()
+                  let id = UUID()
+                  session = id
+                  return id
+              }
+              mutating func stop() { self = Self() }
+              mutating func receive(_ bytes: [UInt8], session id: UUID, at tick: UInt64) {
+                  guard id == session else { return }
+                  if let previous = timestamp, tick <= previous { return }
+                  timestamp = tick
+                  sample = EquilLabFrame(bytes)
+              }
+              func display(at now: UInt64) -> (Status, EquilLabFrame?) {
+                  guard session != nil else { return (.disconnected, nil) }
+                  guard let tick = timestamp else { return (.waiting, nil) }
+                  guard let frame = sample else { return (.invalid, nil) }
+                  // 30 seconds is a display timeout for the demo, not a pump specification.
+                  guard now >= tick, now - tick < 30 else { return (.stale, nil) }
+                  return (.current, frame)
+              }
+          }
+          SWIFT
+          cat > Dashboard.swift <<'SWIFT'
+          import SwiftUI
+          
+          @main
+          struct TrioEquilNativeApp: App {
+              var body: some Scene { WindowGroup { EquilLabDashboard() } }
+          }
+          
+          struct EquilLabDashboard: View {
+              @Environment(\.scenePhase) private var phase
+              @State private var model = EquilLabSession()
+              @State private var tick: UInt64 = 0
+              private var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime) }
+              private func load(_ bytes: [UInt8], age: UInt64 = 0) {
+                  tick = now
+                  let id = model.start()
+                  model.receive(bytes, session: id, at: tick > age ? tick - age : 0)
+              }
+              private func title(_ status: EquilLabSession.Status) -> String {
+                  switch status {
+                  case .current: return "قراءة محاكاة حديثة"
+                  case .disconnected: return "المحاكاة متوقفة"
+                  case .waiting: return "بانتظار عينة"
+                  case .stale: return "انتهت صلاحية العينة"
+                  case .invalid: return "بيانات غير صالحة"
+                  }
+              }
+              var body: some View {
+                  let (status, frame) = model.display(at: tick)
+                  NavigationStack {
+                      List {
+                          Section {
+                              Label("محاكاة فقط • لا اتصال بمضخة", systemImage: "shield.fill").foregroundStyle(.orange)
+                              Text(title(status)).font(.headline)
+                              LabeledContent("البطارية", value: frame.map { "\($0.battery)%" } ?? "—")
+                              LabeledContent("الخزان الافتراضي", value: frame.map { "\($0.reservoir) U" } ?? "—")
+                              LabeledContent("آخر رقم سجل", value: frame?.logIndex.map { String($0) } ?? "—")
+                          } footer: { Text("الأرقام مصطنعة. لا تستخدمها لاتخاذ قرار علاجي. تُخفى بعد ٣٠ ثانية أو عند مغادرة التطبيق.") }
+                          Section("جرّب حالات القراءة") {
+                              Button("عينة جديدة") { load(EquilLabFrame.sample()) }
+                              Button("بطارية وخزان فارغان") { load(EquilLabFrame.sample(0,0,0)) }
+                              Button("عينة منتهية الصلاحية") { load(EquilLabFrame.sample(), age: 31) }
+                              Button("بيانات مقطوعة") { load([0,1]) }
+                              Button("قطع الاتصال الوهمي", role: .destructive) { model.stop() }
+                          }
+                      }.navigationTitle("Trio Equil Native")
+                  }.environment(\.layoutDirection, .rightToLeft)
+                  .onChange(of: phase) { _, newPhase in if newPhase != .active { model.stop() } }
+                  .task {
+                      while !Task.isCancelled {
+                          tick = now
+                          do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
+                      }
+                  }
+              }
+          }
+          SWIFT
+          cat > Check.swift <<'SWIFT'
+          import Foundation
+          @main struct Check {
+           static func main() {
+              for n in 0...128 where n != 62 {
+                  precondition(EquilLabFrame(Array(repeating:0,count:n)) == nil)
+              }
+              for b in 0...255 {
+                  for r in 0...255 {
+                      let f = EquilLabFrame(EquilLabFrame.sample(UInt8(b),UInt8(r)))
+                      if b > 100 || r == 255 { precondition(f == nil) }
+                      else { precondition(f?.battery == b && f?.reservoir == r) }
+                  }
+              }
+              for i in 0...65535 {
+                  let f = EquilLabFrame(EquilLabFrame.sample(0,0,UInt16(i)))!
+                  precondition(f.logIndex == (i == 0 ? nil : i))
+              }
+              var m = EquilLabSession()
+              func check(_ status: EquilLabSession.Status, _ time: UInt64) {
+                  let value = m.display(at:time)
+                  precondition(value.0 == status && (value.1 != nil) == (status == .current))
+              }
+              check(.disconnected,0)
+              let first = m.start()
+              check(.waiting,1)
+              var data = [UInt8](repeating:0,count:62)
+              data[17]=80; data[18]=150; data[23]=1; data[24]=2
+              m.receive(data,session:first,at:5)
+              check(.current,34)
+              precondition(m.display(at:5).1?.logIndex == 513)
+              check(.stale,35)
+              check(.stale,4)
+              m.receive([],session:first,at:36)
+              check(.invalid,36)
+              m.receive(data,session:first,at:35)
+              m.receive(data,session:first,at:36)
+              check(.invalid,37)
+              m.stop()
+              m.receive(data,session:first,at:40)
+              check(.disconnected,40)
+              let second = m.start()
+              m.receive(data,session:first,at:41)
+              check(.waiting,41)
+              m.receive(data,session:second,at:42)
+              check(.current,42)
+              print("NATIVE PASS: malformed lengths, battery/reservoir pairs, log indices, session isolation and freshness")
+           }
+          }
+          SWIFT
+          set -euo pipefail
+          swiftc Reader.swift Check.swift -o check
+          ./check
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          mkdir -p Native.app
+          xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target "$(uname -m)-apple-ios17.0-simulator" -parse-as-library Reader.swift Dashboard.swift -o Native.app/Native
+          cat > Native.app/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>org.example.TrioEquilNativeOffline</string>
+          <key>CFBundleName</key><string>Trio Equil Native</string>
+          <key>CFBundleExecutable</key><string>Native</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>CFBundleShortVersionString</key><string>0.1</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>MinimumOSVersion</key><string>17.0</string>
+          <key>UILaunchScreen</key><dict/>
+          </dict></plist>
+          PLIST
+          plutil -lint Native.app/Info.plist
+          echo "NATIVE simulator compiled"
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;print(next(d["udid"] for k,ds in json.load(sys.stdin)["devices"].items() if "iOS-" in k for d in ds if d["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" Native.app
+          xcrun simctl launch "$udid" org.example.TrioEquilNativeOffline
+          sleep 5
+          xcrun simctl spawn "$udid" launchctl list | grep org.example.TrioEquilNativeOffline | grep -E '^[0-9]+'
+          echo "NATIVE simulator launched"
+          
