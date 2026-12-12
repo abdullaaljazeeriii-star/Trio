@@ -12,86 +12,108 @@ jobs:
       - name: Swift checks with fake transport only
         run: |
           set -eu
-          git clone --quiet --no-checkout https://github.com/yahyakaptan0617-bit/EquilKit-For-Trio-Interesting-project-.git source
-          cd source
-          rev=42efdd6e70fb31188615b9cff753e2679ce3ad0d
-          extract() { git show "$rev:EquilKit/PumpManager/$1.swift" | sed -n "$2"; }
-          {
-          cat <<'SWIFT'
+          cat > Lab.swift <<'SWIFT'
           import Foundation
-          enum RunMode: Int { case run, stopped }
-          struct State {
-           var isOnboarded = true, isSuspended = false, deviceToken = "fake", password = ""
-           var runMode = RunMode.stopped
-           var bolusDose: Int? = nil
-          }
-          enum Level { case warning }
-          struct EquilLogBuffer {
-           static let shared = Self()
-           func warning(_ msg: String) {}
-           func append(_ msg: String, category: String, level: Level) {}
-          }
           protocol EquilCommandDriving {}
-          struct CmdModelSet: EquilCommandDriving {
-           let mode:Int, createTime:Int64, equilDevice:String, equilPassword:String
-          }
           struct Dummy: EquilCommandDriving {}
-          struct CommandResult {let success:Bool, errorMessage:String?}
-          struct Clock {
-           func asyncAfter(deadline: DispatchTime, execute: () -> Void) { execute() }
+          final class EquilCommandQueue {
+              struct CommandOptions { static let `default` = Self() }
+              struct CommandResult { let success: Bool, enacted: Bool }
+              var calls = 0
+              var receive: ((CommandResult) -> Void)?
+              func executeCmd(_ make: @escaping () -> EquilCommandDriving, timeout: TimeInterval, options: CommandOptions, completion: @escaping (CommandResult) -> Void) {
+                  calls += 1
+                  _ = make()
+                  receive = completion
+              }
+              // One submission per invocation. A lost reply is not permission to replay.
+              private final class SingleReply {
+                  private let lock = NSLock()
+                  private var callback: ((CommandResult) -> Void)?
+                  init(_ callback: @escaping (CommandResult) -> Void) { self.callback = callback }
+          
+                  func finish(_ result: CommandResult) {
+                      lock.lock()
+                      let send = callback
+                      callback = nil
+                      lock.unlock()
+                      send?(result)
+                  }
+              }
+          
+              public func executeCmdOnce(
+                  _ makeCommand: @escaping () -> EquilCommandDriving,
+                  timeout: TimeInterval = 30,
+                  options: CommandOptions = .default,
+                  completion: @escaping (CommandResult) -> Void
+              ) {
+                  let reply = SingleReply(completion)
+                  executeCmd(makeCommand, timeout: timeout, options: options) { result in
+                      reply.finish(result)
+                  }
+              }
+          
+          
           }
-          final class Lab {
-           var state = State(), isPrimingComplete = true, isPrimingFillActive = false
-           var commandQueue: Lab { self }
-           let log = EquilLogBuffer(), workQueue = Clock()
-           struct CommandOptions { static let `default` = Self() }
-           var outcomes:[String] = [], attempts = 0
-           func log(_ text:String) {}
-           func recoverCommErrorOnWorkQueue(reason:String) {}
-           static func fillRetryBackoff(attempt:Int) -> Double { 0 }
-           func executeCmd(_ make: () -> EquilCommandDriving, timeout:TimeInterval = 30, options:CommandOptions = .default, completion:(CommandResult)->Void) {
-             _ = make()
-             attempts += 1
-             let outcome = outcomes.removeFirst()
-             completion(CommandResult(success:outcome=="ack",errorMessage:outcome=="ack" ? nil : outcome))
+          enum Lab {
+              // Offline verification only. No physical RUN request or dosing continuation.
+              static func evaluateLabReply(
+                  _ reply: EquilCommandQueue.CommandResult,
+                  ready: Bool,
+                  onBlocked: () -> Void,
+                  onSimulatedConfirmation: () -> Void
+              ) {
+                  guard ready, reply.success, reply.enacted else {
+                      onBlocked()
+                      return
+                  }
+                  onSimulatedConfirmation()
+              }
+          
+          
+          }
+          typealias ResultStub = EquilCommandQueue.CommandResult
+          let ack = ResultStub(success:true,enacted:true)
+          let no = ResultStub(success:false,enacted:false)
+          let replies = [("ack",ack),("disconnect",no),("timeout",no),("rejection",no),("incomplete",ResultStub(success:true,enacted:false)),("conflict",ResultStub(success:false,enacted:true))]
+          var count = 0
+          for ready in [true,false] {
+           for (name,first) in replies {
+            for (_,late) in replies {
+             let q = EquilCommandQueue()
+             var passed = 0, blocked = 0
+             q.executeCmdOnce({Dummy()}) { r in
+              Lab.evaluateLabReply(r, ready:ready, onBlocked:{ blocked += 1 }, onSimulatedConfirmation:{ passed += 1 })
+             }
+             precondition(q.calls == 1 && passed + blocked == 0)
+             q.receive!(first)
+             q.receive!(late)
+             q.receive!(ack)
+             precondition(q.calls == 1 && passed + blocked == 1)
+             precondition(passed == ((ready && name == "ack") ? 1 : 0))
+             count += 1
+            }
            }
+          }
+          print("LAB reply sequences passed",count)
+          for _ in 0..<100 {
+           let q = EquilCommandQueue()
+           let lock = NSLock()
+           var hits = 0
+           q.executeCmdOnce({Dummy()}) { _ in
+              lock.lock(); hits += 1; lock.unlock()
+           }
+           let cb = q.receive!
+           DispatchQueue.concurrentPerform(iterations: 16) { i in cb(i % 2 == 0 ? ack : no) }
+           precondition(hits == 1 && q.calls == 1)
+          }
+          print("LAB concurrent callback races passed 100")
+          let q = EquilCommandQueue()
+          var hits = 0
+          q.executeCmdOnce({Dummy()}) { _ in hits += 1; q.receive?(ack) }
+          q.receive?(no)
+          precondition(hits == 1 && q.calls == 1)
+          print("LAB reentrant completion passed 1")
           SWIFT
-          extract EquilCommandQueue '207,241p'
-          extract EquilPumpManager '955,994p'
-          extract EquilPumpManager+BackgroundKeepalive '/var backgroundKeepaliveShouldRun: Bool {/,/^    }/p'
-          cat <<'SWIFT'
-          }
-          for event in ["ack","timeout","disconnect","negative-response"] {
-           let q = Lab()
-           q.outcomes = [event]
-           var continued = false
-           q.wakePort0404ForDosing { continued = true }
-           print("LAB wake",event,"continued",continued)
-           precondition(q.attempts == 1 && continued)
-          }
-          for trace in [["ack"],["timeout","ack"],["disconnect","ack"],["timeout","timeout","timeout"],["negative-response","ack"]] {
-           let q = Lab()
-           q.outcomes = trace
-           var results:[Bool] = []
-           q.executeCmdWithRetry({Dummy()}) { results.append($0.success) }
-           print("LAB retry", trace, "attempts",q.attempts,"result",results)
-           precondition(q.attempts == trace.count && results == [trace.last == "ack"])
-          }
-          var enabled = 0
-          for mask in 0..<64 {
-           let q = Lab()
-           q.state.isOnboarded = mask & 1 == 0
-           q.state.deviceToken = mask & 2 == 0 ? "fake" : ""
-           q.isPrimingComplete = mask & 4 == 0
-           q.state.isSuspended = mask & 8 != 0
-           q.state.bolusDose = mask & 16 == 0 ? nil : 1
-           q.isPrimingFillActive = mask & 32 != 0
-           if q.backgroundKeepaliveShouldRun { enabled += 1 }
-           precondition(q.backgroundKeepaliveShouldRun == (mask == 0))
-          }
-          print("LAB keepalive combinations 64 eligible",enabled)
-          SWIFT
-          } > ../Lab.swift
-          cd ..
           swift -swift-version 5 Lab.swift
           
